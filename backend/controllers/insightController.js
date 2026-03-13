@@ -34,38 +34,65 @@ exports.getDashboardInsights = async (req, res) => {
     const averageVariance = totalPlanned > 0 ? ((totalActual - totalPlanned) / totalPlanned) * 100 : 0;
     const overallAccuracy = Math.max(0, 100 - Math.abs(averageVariance));
 
-    // Smart Process Prediction AI Engine (Rule-based)
-    // Risk Prediction Output: Healthy, Moderate Risk, High Risk
+    // Smart Process Prediction AI Engine
     let riskLevel = 'Healthy';
     let riskReasons = [];
-
-    // Rule 1: High variance
-    if (averageVariance > 30) {
-      riskLevel = 'High Risk';
-      riskReasons.push('Effort variance consistently exceeds 30% thresholds.');
-    } else if (averageVariance > 15) {
-      riskLevel = riskLevel === 'High Risk' ? 'High Risk' : 'Moderate Risk';
-      riskReasons.push('Effort variance is showing moderate deviation (>15%).');
-    }
-
-    // Rule 2: Blocker frequency & Delay flags
+    
     let totalDelayFlags = 0;
     logs.forEach(l => totalDelayFlags += (l.delayFlags || 0));
-
     const blockerRatio = logs.length > 0 ? blockedCount / logs.length : 0;
-    if (blockerRatio > 0.3 || totalDelayFlags > 3) {
-      riskLevel = 'High Risk';
-      riskReasons.push('High frequency of blocked tasks or silent delays detected.');
-    } else if (blockerRatio > 0.1 || totalDelayFlags > 0) {
-      riskLevel = riskLevel === 'High Risk' ? 'High Risk' : 'Moderate Risk';
-      riskReasons.push('Some tasks are experiencing blockers or delays.');
-    }
 
-    // Rule 3: Extreme delay (actual > 2x planned on recent tasks)
-    const recentDelays = logs.slice(0, 5).filter(l => l.actualHours > (l.plannedHours * 2));
-    if (recentDelays.length >= 2) {
-      riskLevel = 'High Risk';
-      riskReasons.push('Recent tasks are taking twice as long as planned.');
+    try {
+      const axios = require('axios');
+      const PYTHON_AI_URL = 'http://127.0.0.1:5001/api';
+      const pythonRes = await axios.post(`${PYTHON_AI_URL}/work-risk`, { 
+          plannedHours: totalPlanned, 
+          actualHours: totalActual, 
+          delayDays: totalDelayFlags, 
+          blockers: `${blockedCount} tasks blocked` 
+      }, { timeout: 8000 });
+      
+      const riskAnalysis = pythonRes.data.risk_analysis || "";
+      let levelText = riskAnalysis.split(/Reason:/i)[0] || "";
+      let reasonText = riskAnalysis.split(/Reason:/i)[1] || "";
+      
+      if (levelText.toLowerCase().includes("high risk")) riskLevel = "High Risk";
+      else if (levelText.toLowerCase().includes("moderate risk")) riskLevel = "Moderate Risk";
+      else if (levelText.toLowerCase().includes("healthy")) riskLevel = "Healthy";
+      
+      if (reasonText.trim()) {
+         riskReasons.push(reasonText.trim());
+      } else if (levelText.trim() && levelText.trim() !== riskLevel) {
+         riskReasons.push(levelText.replace(/Workflow Health:/i, '').trim());
+      } else {
+         riskReasons.push(`AI Analysis evaluated workflow as ${riskLevel}.`);
+      }
+    } catch(err) {
+      console.log('AI Risk Prediction failed, falling back to rules:', err.message);
+      // Rule 1: High variance
+      if (averageVariance > 30) {
+        riskLevel = 'High Risk';
+        riskReasons.push('Effort variance consistently exceeds 30% thresholds.');
+      } else if (averageVariance > 15) {
+        riskLevel = riskLevel === 'High Risk' ? 'High Risk' : 'Moderate Risk';
+        riskReasons.push('Effort variance is showing moderate deviation (>15%).');
+      }
+
+      // Rule 2: Blocker frequency & Delay flags
+      if (blockerRatio > 0.3 || totalDelayFlags > 3) {
+        riskLevel = 'High Risk';
+        riskReasons.push('High frequency of blocked tasks or silent delays detected.');
+      } else if (blockerRatio > 0.1 || totalDelayFlags > 0) {
+        riskLevel = riskLevel === 'High Risk' ? 'High Risk' : 'Moderate Risk';
+        riskReasons.push('Some tasks are experiencing blockers or delays.');
+      }
+
+      // Rule 3: Extreme delay (actual > 2x planned on recent tasks)
+      const recentDelays = logs.slice(0, 5).filter(l => l.actualHours > (l.plannedHours * 2));
+      if (recentDelays.length >= 2) {
+        riskLevel = 'High Risk';
+        riskReasons.push('Recent tasks are taking twice as long as planned.');
+      }
     }
 
     // Calculate Project Health Score (0-100)
@@ -82,6 +109,14 @@ exports.getDashboardInsights = async (req, res) => {
 
     // Get User profile for DNA
     const userProfile = await User.findById(req.user.id);
+
+    // Calculate Resource Utilization
+    const availableWorkHours = logs.length > 0 ? (logs.length * 8) : 8; // Assumes 8 hours a day per log
+    const utilizationPercent = (totalActual / availableWorkHours) * 100;
+    
+    let hiringSignal = 'Optimal';
+    if (utilizationPercent < 60) hiringSignal = 'Underutilized';
+    else if (utilizationPercent > 90) hiringSignal = 'Overloaded';
 
     res.json({
       role,
@@ -100,8 +135,8 @@ exports.getDashboardInsights = async (req, res) => {
       },
       microEfficiencyScore: parseFloat(microEfficiencyScore.toFixed(0)),
       capacityForecast: {
-        nextTwoWeeksUtilization: Math.min(100, (totalPlanned / (logs.length || 1)) * 40).toFixed(0) + '%',
-        hiringSignal: (totalPlanned / (logs.length || 1)) > 6 ? 'Consider Hiring' : 'Sufficient Capacity'
+        nextTwoWeeksUtilization: Math.min(100, utilizationPercent).toFixed(0) + '%',
+        hiringSignal: hiringSignal
       },
       workloadBalance: {
         status: (totalPlanned > 40 && totalActual > 50) ? 'Overloaded' : 'Balanced',

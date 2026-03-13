@@ -8,22 +8,25 @@ exports.createWorkLog = async (req, res) => {
 
   try {
     // Processing Engine Logic: Variance & Accuracy
+    let p = parseFloat(plannedHours) || 0;
+    let a = parseFloat(actualHours) || 0;
+    
     let variancePercent = 0;
-    if (plannedHours > 0) {
-      variancePercent = ((actualHours - plannedHours) / plannedHours) * 100;
+    if (p > 0) {
+      variancePercent = ((a - p) / p) * 100;
     }
 
     // Effort Accuracy calculation (100 - absolute variance, min 0)
     let effortAccuracy = Math.max(0, 100 - Math.abs(variancePercent));
 
     // Delay flag & Rework simulation
-    let delayFlags = actualHours > (plannedHours * 1.5) ? 1 : 0;
+    let delayFlags = a > (p * 1.5) ? 1 : 0;
     
     // Check for rework (same project and task type already logged recently)
     const existingLogs = await WorkLog.find({ user: req.user.id, projectName, taskType }).sort({ dateLogged: -1 }).limit(1);
     let reworkCount = 0;
     if (existingLogs.length > 0 && status === 'Completed') {
-      reworkCount = existingLogs[0].reworkCount + 1;
+      reworkCount = (existingLogs[0].reworkCount || 0) + 1;
     }
 
     const newLog = new WorkLog({
@@ -80,3 +83,20 @@ exports.getAllWorkLogs = async (req, res) => {
     res.status(500).send('Server Error');
   }
 };
+
+// @route   PUT api/worklogs/:id/status
+// @desc    Update status of a work log (used by Kanban board)
+// @access  Private
+exports.updateWorkLogStatus = async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!status) return res.status(400).json({ msg: 'Status is required' });
+    const log = await WorkLog.findByIdAndUpdate(req.params.id, { status }, { new: true });
+    if (!log) return res.status(404).json({ msg: 'Work log not found' });
+    res.json(log);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server Error');
+  }
+};
+

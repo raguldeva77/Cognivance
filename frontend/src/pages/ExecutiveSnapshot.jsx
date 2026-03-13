@@ -42,7 +42,7 @@ const ExecutiveSnapshot = () => {
       <div style={{ marginBottom: '32px' }}>
         <h3 style={{ borderBottom: '1px solid #DFE1E6', paddingBottom: '8px', marginBottom: '16px' }}>Project Health & AI Prediction</h3>
         <p><strong>Health Score:</strong> {data.aiPrediction.healthScore}/100</p>
-        <p><strong>Risk Level:</strong> {data.aiPrediction.riskLevel}</p>
+        <p><strong>Risk Level:</strong> <span style={{ color: data.aiPrediction.riskLevel === 'Healthy' ? '#10B981' : data.aiPrediction.riskLevel === 'Moderate Risk' ? '#F59E0B' : '#ef4444', fontWeight: 'bold' }}>{data.aiPrediction.riskLevel}</span></p>
         <p><strong>AI Insights:</strong> {data.aiPrediction.riskReasons?.join(', ')}</p>
       </div>
 
